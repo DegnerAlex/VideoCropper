@@ -16,7 +16,7 @@ GH            ?= gh
 # Shorthand: every build command runs inside the single dev container.
 RUN := docker compose run --rm --no-deps -T videocropper
 
-.PHONY: all build build-appimage build-deb build-rpm build-pacman release upload clean clean-docker help
+.PHONY: all build build-appimage build-deb build-rpm build-pacman release upload clean clear clean-docker help
 
 help:
 	@echo "Targets:"
@@ -29,6 +29,7 @@ help:
 	@echo "  release        - create a GitHub release for v$(VERSION) with gh"
 	@echo "  upload         - upload all built packages to the release with gh"
 	@echo "  clean          - full wipe: build artifacts + docker resources + prune"
+	@echo "  clear          - clean + node_modules + sidecar binaries + tauri schemas (repo fully clean)"
 	@echo "  clean-docker   - docker resources only (containers, images, volumes)"
 
 # Full release pipeline: build every Linux package, create the GitHub release
@@ -117,6 +118,20 @@ clean:
 	docker system prune -af 2>/dev/null || true
 	@echo ">> disk usage after cleanup:"
 	@docker system df
+
+# Everything `clean` removes, plus every generated file that is not part of
+# the repository: installed pnpm packages, downloaded FFmpeg sidecar binaries
+# (scripts/prepare-sidecars.sh fetches them again) and the tauri-generated
+# schemas. After this the working tree is exactly the tracked sources.
+clear: clean
+	@echo ">> removing node_modules (pnpm install restores them)"
+	rm -rf videocropper/node_modules
+	@echo ">> removing generated sidecar binaries (make-sidecars refetches them)"
+	rm -f videocropper/src-tauri/binaries/ffmpeg-* videocropper/src-tauri/binaries/ffprobe-*
+	@echo ">> removing tauri-generated schemas"
+	rm -rf videocropper/src-tauri/gen/schemas
+	@echo ">> remaining untracked files:"
+	@git status --short --untracked-files=all || true
 
 # Docker resources only (artifacts on disk are kept).
 clean-docker:
