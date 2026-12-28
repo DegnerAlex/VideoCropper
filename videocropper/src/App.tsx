@@ -881,35 +881,50 @@ class App extends Component<Record<string, never>, AppState> {
                                 placeholder={isTauri() ? "Extracting frame…" : undefined}
                             />
 
-                            <Timeline
-                                waveform={this.state.waveform}
-                                duration={this.state.duration}
-                                currentTime={this.state.currentTime}
-                                range={this.state.range}
-                                fps={video.fps && video.fps > 0 ? video.fps : 25}
-                                activeHandle={this.state.activeHandle}
-                                onActiveHandleChange={(activeHandle) =>
-                                    this.setState({ activeHandle })
-                                }
-                                keepSettings={this.state.keepSettings}
-                                onKeepSettingsChange={(keepSettings) =>
-                                    this.setState({ keepSettings })
-                                }
-                                cropAspect={this.state.cropAspect}
-                                onCropAspectChange={this.handleCropAspectChange}
-                                rememberVideo={this.state.rememberVideo}
-                                onRememberVideoChange={(rememberVideo) =>
-                                    this.setState({ rememberVideo })
-                                }
-                                hasSelections={this.hasSelections}
-                                onClearSelections={this.clearSelections}
-                                exporting={this.state.exporting}
-                                exportProgress={this.state.exportProgress}
-                                onOpenFile={() => void this.chooseFile(this.currentFileDir(video.path))}
-                                onExport={() => void this.handleExport()}
-                                onSeek={this.seek}
-                                onRangeChange={(range) => this.setState({ range })}
-                            />                        </Box>
+                            <section className="timeline-block">
+                                <div className="timeline-card">
+                                    <TimelineTrack
+                                        waveform={this.state.waveform}
+                                        duration={this.state.duration}
+                                        currentTime={this.state.currentTime}
+                                        range={this.state.range}
+                                        activeHandle={this.state.activeHandle}
+                                        onActiveHandleChange={(activeHandle) =>
+                                            this.setState({ activeHandle })
+                                        }
+                                        onSeek={this.seek}
+                                        onRangeChange={(range) => this.setState({ range })}
+                                    />
+                                </div>
+
+                                <div className="controls-bar">
+                                    <StatusRow
+                                        range={this.state.range}
+                                        fps={video.fps ?? 0}
+                                    />
+                                    <SessionToggles
+                                        keepSettings={this.state.keepSettings}
+                                        onKeepSettingsChange={(keepSettings) =>
+                                            this.setState({ keepSettings })
+                                        }
+                                        rememberVideo={this.state.rememberVideo}
+                                        onRememberVideoChange={(rememberVideo) =>
+                                            this.setState({ rememberVideo })
+                                        }
+                                        cropAspect={this.state.cropAspect}
+                                        onCropAspectChange={this.handleCropAspectChange}
+                                        hasSelections={this.hasSelections}
+                                        onClearSelections={this.clearSelections}
+                                        onOpenFile={() =>
+                                            void this.chooseFile(this.currentFileDir(video.path))
+                                        }
+                                        exporting={this.state.exporting}
+                                        exportProgress={this.state.exportProgress}
+                                        onExport={() => void this.handleExport()}
+                                    />
+                                </div>
+                            </section>
+                        </Box>
                     </main>
                 )}
 

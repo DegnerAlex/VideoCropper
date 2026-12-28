@@ -22,6 +22,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -98,9 +99,21 @@ pub async fn open_video(app: AppHandle, path: String) -> Result<VideoMeta, Strin
         .allow_file(&path)
         .map_err(|error| format!("cannot grant access to {}: {error}", path.display()))?;
 
-    // Frames cached for the previous video are no longer needed.
-    if let Ok(cache_dir) = frames_dir(&app) {
-        let _ = std::fs::remove_dir_all(&cache_dir);
+    // Frames cached for the previous video are no longer needed — except
+    // when the same file is opened again (session restore): the snapshots
+    // are still valid then.
+    let last_opened = app.state::<Mutex<Option<PathBuf>>>();
+    let is_same_file = last_opened
+        .lock()
+        .map(|guard| guard.as_deref() == Some(path.as_path()))
+        .unwrap_or(false);
+    if !is_same_file {
+        if let Ok(cache_dir) = frames_dir(&app) {
+            let _ = std::fs::remove_dir_all(&cache_dir);
+        }
+    }
+    if let Ok(mut guard) = last_opened.lock() {
+        *guard = Some(path.clone());
     }
 
     let name = path
@@ -179,12 +192,7 @@ async fn probe(app: &AppHandle, path: &Path) -> Result<VideoMeta, String> {
         .unwrap_or(0.0)
         * 1000.0;
 
-    let rotation = video
-        .tags
-        .as_ref()
-        .and_then(|tags| tags.rotate.as_deref())
-        .and_then(|value| value.parse::<i32>().ok())
-        .unwrap_or(0);
+    let rotation = stream_rotation(video);
 
     let mut width = video.width.unwrap_or(0);
     let mut height = video.height.unwrap_or(0);
@@ -211,7 +219,11 @@ async fn probe(app: &AppHandle, path: &Path) -> Result<VideoMeta, String> {
         height,
         video_codec: video.codec_name.clone(),
         audio_codec: audio.and_then(|stream| stream.codec_name.clone()),
-        fps: video.avg_frame_rate.as_deref().and_then(parse_rate),
+        fps: video
+            .avg_frame_rate
+            .as_deref()
+            .and_then(parse_rate)
+            .or_else(|| video.r_frame_rate.as_deref().and_then(parse_rate)),
         format_name: parsed.format.and_then(|format| format.format_name),
         size_bytes,
         probe_error: None,
@@ -233,6 +245,25 @@ fn parse_rate(value: &str) -> Option<f64> {
 
     let rate = numerator / denominator;
     (rate.is_finite() && rate > 0.0).then_some((rate * 1000.0).round() / 1000.0)
+}
+
+/// Display rotation of a stream in degrees. Old files store it in the
+/// `rotate` tag, modern ones in a display-matrix side data entry.
+fn stream_rotation(video: &ProbeStream) -> i32 {
+    video
+        .tags
+        .as_ref()
+        .and_then(|tags| tags.rotate.as_deref())
+        .and_then(|value| value.parse::<i32>().ok())
+        .or_else(|| {
+            video.side_data_list.as_ref()?.iter().find_map(|entry| {
+                entry
+                    .get("rotation")
+                    .and_then(|value| value.as_f64())
+                    .map(|value| value as i32)
+            })
+        })
+        .unwrap_or(0)
 }
 
 /// Directory where extracted preview frames are cached.
@@ -333,7 +364,11 @@ struct ProbeStream {
     height: Option<u32>,
     duration: Option<String>,
     avg_frame_rate: Option<String>,
+    /// Sample rate as reported for the stream; `avg_frame_rate` is `0/0`
+    /// for some containers, this one is the fallback.
+    r_frame_rate: Option<String>,
     tags: Option<ProbeTags>,
+    side_data_list: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -372,6 +407,9 @@ pub struct ExportOptions {
     start: f64,
     /// Range end in seconds.
     end: f64,
+    /// Total source duration in milliseconds (enables the stream-copy
+    /// fast path when the whole range is kept).
+    duration_ms: Option<f64>,
     /// Source frame size in pixels.
     frame_width: u32,
     frame_height: u32,
@@ -397,26 +435,18 @@ fn crop_pixels(crop: &ExportCrop, frame_width: u32, frame_height: u32) -> (u32, 
     (width, height, x, y)
 }
 
-/// Applies the range and crop selections to the video and writes the result.
-///
-/// Runs the bundled ffmpeg sidecar: the range is cut with a fast seek, the
-/// video stream is re-encoded with libx264 (a crop requires re-encoding) and
-/// audio is transcoded to AAC for container compatibility. Progress is emitted
-/// as `export-progress` events.
-#[tauri::command]
-pub async fn export_video(app: AppHandle, options: ExportOptions) -> Result<ExportResult, String> {
-    let source = PathBuf::from(&options.path);
-    if !source.is_file() {
-        return Err(format!(
-            "cannot export {}: the file does not exist",
-            source.display()
-        ));
-    }
-
-    let start = options.start.max(0.0);
-    let end = options.end.max(start + 0.05);
-    let duration = end - start;
-
+/// Runs one ffmpeg export pass and reports progress via `export-progress`.
+async fn run_export(
+    app: &AppHandle,
+    source: &Path,
+    output: &str,
+    start: f64,
+    duration: f64,
+    stream_copy: bool,
+    crop: Option<&ExportCrop>,
+    frame_width: u32,
+    frame_height: u32,
+) -> Result<(), String> {
     let mut args: Vec<String> = [
         "-nostdin",
         "-hide_banner",
@@ -433,20 +463,28 @@ pub async fn export_video(app: AppHandle, options: ExportOptions) -> Result<Expo
     args.push("-t".to_string());
     args.push(format!("{duration:.3}"));
 
-    if let Some(crop) = &options.crop {
-        let (width, height, x, y) = crop_pixels(crop, options.frame_width, options.frame_height);
-        args.push("-vf".to_string());
-        args.push(format!("crop={width}:{height}:{x}:{y}"));
+    if stream_copy {
+        // No crop and the whole range is kept: copying the streams is
+        // lossless and orders of magnitude faster than re-encoding.
+        for value in ["-c", "copy", "-avoid_negative_ts", "make_zero"] {
+            args.push(value.to_string());
+        }
+    } else {
+        if let Some(crop) = crop {
+            let (width, height, x, y) = crop_pixels(crop, frame_width, frame_height);
+            args.push("-vf".to_string());
+            args.push(format!("crop={width}:{height}:{x}:{y}"));
+        }
+
+        for value in [
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k",
+        ] {
+            args.push(value.to_string());
+        }
     }
 
-    for value in [
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "192k",
-    ] {
-        args.push(value.to_string());
-    }
-
-    let output_lower = options.output.to_lowercase();
+    let output_lower = output.to_lowercase();
     if ["mp4", "m4v", "mov"].iter().any(|ext| output_lower.ends_with(ext)) {
         args.push("-movflags".to_string());
         args.push("+faststart".to_string());
@@ -455,14 +493,15 @@ pub async fn export_video(app: AppHandle, options: ExportOptions) -> Result<Expo
     for value in ["-progress", "pipe:1", "-nostats", "-y"] {
         args.push(value.to_string());
     }
-    args.push(options.output.clone());
+    args.push(output.to_string());
 
-    let (mut events, _child) = ffmpeg(&app)?
+    let (mut events, _child) = ffmpeg(app)?
         .args(args)
         .spawn()
         .map_err(|error| format!("failed to run ffmpeg: {error}"))?;
 
     let mut progress_buffer = String::new();
+    let mut stderr_tail = String::new();
     let mut last_percent = -1.0_f64;
     let mut succeeded = false;
 
@@ -493,6 +532,14 @@ pub async fn export_video(app: AppHandle, options: ExportOptions) -> Result<Expo
                     }
                 }
             }
+            CommandEvent::Stderr(chunk) => {
+                // Keep the tail: the last stderr line names the actual failure.
+                stderr_tail.push_str(&String::from_utf8_lossy(&chunk));
+                if stderr_tail.len() > 4096 {
+                    let cut = stderr_tail.len() - 4096;
+                    stderr_tail.drain(..cut);
+                }
+            }
             CommandEvent::Terminated(payload) => {
                 succeeded = payload.code == Some(0);
             }
@@ -504,16 +551,93 @@ pub async fn export_video(app: AppHandle, options: ExportOptions) -> Result<Expo
     }
 
     if !succeeded {
-        return Err("ffmpeg failed to export the video".to_string());
+        let message = stderr_tail
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("");
+        return Err(if message.is_empty() {
+            "ffmpeg failed to export the video".to_string()
+        } else {
+            format!("ffmpeg failed: {message}")
+        });
     }
 
-    if !Path::new(&options.output).is_file() {
+    if !Path::new(output).is_file() {
         return Err("ffmpeg did not produce the output file".to_string());
     }
 
-    let _ = app.emit("export-progress", serde_json::json!({ "percent": 100.0 }));
-    Ok(ExportResult {
-        output_path: options.output,
+    Ok(())
+}
+
+/// Applies the range and crop selections to the video and writes the result.
+///
+/// Runs the bundled ffmpeg sidecar: the range is cut with a fast seek. When
+/// nothing is cropped and the whole duration is kept, the streams are copied
+/// (lossless, near-instant); otherwise the video stream is re-encoded with
+/// libx264 (a crop requires re-encoding) and audio is transcoded to AAC for
+/// container compatibility. Progress is emitted as `export-progress` events.
+#[tauri::command]
+pub async fn export_video(app: AppHandle, options: ExportOptions) -> Result<ExportResult, String> {
+    let source = PathBuf::from(&options.path);
+    if !source.is_file() {
+        return Err(format!(
+            "cannot export {}: the file does not exist",
+            source.display()
+        ));
+    }
+
+    if options.crop.is_some() && (options.frame_width < 2 || options.frame_height < 2) {
+        return Err("cannot crop the video: its frame size is unknown".to_string());
+    }
+
+    let start = options.start.max(0.0);
+    let end = options.end.max(start + 0.05);
+    let duration = end - start;
+
+    let total_seconds = (options.duration_ms.unwrap_or(0.0) / 1000.0).max(0.0);
+    let stream_copy = options.crop.is_none()
+        && total_seconds > 0.0
+        && start <= 0.05
+        && end >= total_seconds - 0.05;
+
+    let crop = options.crop.as_ref();
+    let mut outcome = run_export(
+        &app,
+        &source,
+        &options.output,
+        start,
+        duration,
+        stream_copy,
+        crop,
+        options.frame_width,
+        options.frame_height,
+    )
+    .await;
+
+    // Stream copying can be rejected by the output container (an exotic
+    // codec, a subtitle stream, ...): fall back to re-encoding once.
+    if stream_copy && outcome.is_err() {
+        outcome = run_export(
+            &app,
+            &source,
+            &options.output,
+            start,
+            duration,
+            false,
+            crop,
+            options.frame_width,
+            options.frame_height,
+        )
+        .await;
+    }
+
+    outcome.map(|()| {
+        let _ = app.emit("export-progress", serde_json::json!({ "percent": 100.0 }));
+        ExportResult {
+            output_path: options.output,
+        }
     })
 }
 
@@ -524,19 +648,22 @@ pub async fn audio_waveform(app: AppHandle, path: String) -> Result<Vec<f32>, St
     const BUCKETS: usize = 1500;
 
     // `-map 0:a:0?` maps the first audio stream when present; for a
-    // video without audio the output is simply empty.
+    // video without audio the output is simply empty. `-vn` skips video
+    // decoding entirely; 2000 Hz is plenty for 1500 peak buckets.
     let output = ffmpeg(&app)?
         .args([
+            "-nostdin",
             "-v",
             "error",
             "-i",
             &path,
+            "-vn",
             "-map",
             "0:a:0?",
             "-ac",
             "1",
             "-ar",
-            "4000",
+            "2000",
             "-f",
             "s16le",
             "pipe:1",

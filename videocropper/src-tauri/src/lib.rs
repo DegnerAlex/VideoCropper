@@ -14,6 +14,7 @@
 
 pub mod media;
 
+use std::path::PathBuf;
 use std::time::Instant;
 use tauri::{Emitter, Manager};
 
@@ -86,6 +87,9 @@ pub fn run() {
                 }
             });
             app.manage(std::sync::Mutex::new(cli_path));
+            // Path of the currently open video: open_video keeps the frame
+            // cache when the same file is opened again (session restore).
+            app.manage(std::sync::Mutex::new(None::<PathBuf>));
 
             // Reveal the window immediately with a background that matches
             // the system theme, so launch never shows a blank foreign-color
