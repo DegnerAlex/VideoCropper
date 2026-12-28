@@ -118,8 +118,9 @@ fit your workflow:
 docker compose up   # dev container: cargo tauri dev starts vite and the app
 ```
 
-Build the release packages with `make linux` (AppImage, deb, rpm, pacman) or
-run `make help` for individual bundle targets.
+Build the release packages with `make build` (AppImage, deb, rpm, pacman) or
+run `make help` for individual bundle targets (`build-appimage`, `build-deb`,
+`build-rpm`, `build-pacman`).
 
 ## Download
 

@@ -7,9 +7,6 @@ APP_ID        := me.ergofox.videocropper
 VERSION       := $(shell sed -n 's/.*"version": "\(.*\)".*/\1/p' videocropper/src-tauri/tauri.conf.json | head -1)
 TAG           := v$(VERSION)
 
-# AppImage artifact produced by the bundler.
-APPIMAGE      := videocropper/src-tauri/target/release/bundle/appimage/$(APP_NAME)_$(VERSION)_amd64.AppImage
-
 # Directory where the Tauri bundler writes all bundle types.
 BUNDLE_DIR    := videocropper/src-tauri/target/release/bundle
 
@@ -18,26 +15,26 @@ GH            ?= gh
 # Shorthand: every build command runs inside the single dev container.
 RUN := docker compose run --rm --no-deps -T videocropper
 
-.PHONY: all linux appimage deb rpm pacman release upload clean clean-docker help
+.PHONY: all build build-appimage build-deb build-rpm build-pacman release upload clean clean-docker help
 
 help:
 	@echo "Targets:"
-	@echo "  all        - full release pipeline: build all Linux packages + GitHub release + upload"
-	@echo "  linux      - build every Linux bundle: AppImage + deb + rpm + pacman"
-	@echo "  appimage   - build the Linux AppImage only"
-	@echo "  deb        - build the Debian package (.deb) only"
-	@echo "  rpm        - build the RPM package only"
-	@echo "  pacman     - build the Arch Linux package (pacman) only"
-	@echo "  release    - create a GitHub release for v$(VERSION) with gh"
-	@echo "  upload     - upload all built packages to the release with gh"
-	@echo "  clean      - full wipe: build artifacts + docker resources + prune"
-	@echo "  clean-docker - docker resources only (containers, images, volumes)"
+	@echo "  all            - full release pipeline: build all Linux packages + GitHub release + upload"
+	@echo "  build          - build every Linux bundle: AppImage + deb + rpm + pacman"
+	@echo "  build-appimage - build the AppImage only"
+	@echo "  build-deb      - build the Debian package (.deb) only"
+	@echo "  build-rpm      - build the RPM package only"
+	@echo "  build-pacman   - build the Arch Linux package (pacman) only"
+	@echo "  release        - create a GitHub release for v$(VERSION) with gh"
+	@echo "  upload         - upload all built packages to the release with gh"
+	@echo "  clean          - full wipe: build artifacts + docker resources + prune"
+	@echo "  clean-docker   - docker resources only (containers, images, volumes)"
 
 # Full release pipeline: build every Linux package, create the GitHub release
 # for the current version (unless it already exists) and upload the artifacts
 # to it. The tag must already exist in the repository:
 #   git tag $(TAG) && git push origin $(TAG)
-all: linux
+all: build
 	@$(GH) release view "$(TAG)" >/dev/null 2>&1 || $(MAKE) --no-print-directory release
 	@$(MAKE) --no-print-directory upload
 
@@ -55,23 +52,25 @@ endef
 
 # All Linux packages supported by the Tauri bundler: AppImage, .deb, .rpm,
 # pacman. One cargo invocation builds all of them without recompiling the app.
-linux:
+build:
 	$(call build-bundles,appimage deb rpm pacman)
-	@$(ARTIFACTS) | tr '\0' '\n' | xargs -d '\n' ls -lh
+	@$(ARTIFACTS) | xargs -0 ls -lh
 
-appimage:
+# Every single-bundle target lists its artifacts the same way:
+# find the bundle directory and ls the matching files.
+build-appimage:
 	$(call build-bundles,appimage)
-	@ls -lh $(APPIMAGE)
+	@find $(BUNDLE_DIR)/appimage -name '*.AppImage' -exec ls -lh {} \;
 
-deb:
+build-deb:
 	$(call build-bundles,deb)
 	@find $(BUNDLE_DIR)/deb -name '*.deb' -exec ls -lh {} \;
 
-rpm:
+build-rpm:
 	$(call build-bundles,rpm)
 	@find $(BUNDLE_DIR)/rpm -name '*.rpm' -exec ls -lh {} \;
 
-pacman:
+build-pacman:
 	$(call build-bundles,pacman)
 	@find $(BUNDLE_DIR)/pacman -name '*.tar.gz' -exec ls -lh {} \;
 
