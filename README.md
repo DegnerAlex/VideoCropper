@@ -168,3 +168,13 @@ is needed.
   extraction, metadata probing, export and audio waveform extraction
 - [wry](https://github.com/tauri-apps/wry) 0.57 — locally patched under
   `src-tauri/patches/wry` to fix Linux drag & drop delivery
+
+## License
+
+Copyright 2026 Alex Degner (alex@ergofox.me)
+
+Licensed under the Apache License, Version 2.0 (see
+[LICENSE](LICENSE)). Source files carry the same notice in their headers.
+The bundled FFmpeg/FFprobe sidecar binaries are GPL builds from
+[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) and are governed
+by their own license.

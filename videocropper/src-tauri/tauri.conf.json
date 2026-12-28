@@ -32,6 +32,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "license": "Apache-2.0",
+    "licenseFile": "../../LICENSE",
+    "copyright": "Copyright 2026 Alex Degner (alex@ergofox.me)",
     "externalBin": [
       "binaries/ffmpeg",
       "binaries/ffprobe"
