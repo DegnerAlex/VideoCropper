@@ -147,7 +147,16 @@ Frontend:
   sprite, crop overlay (dimming, rule-of-thirds grid, handles, size badge);
   the renderer lives in `src/components/PreviewRenderer/`
 
-Backend (Rust):
+Dev:
+
+- [Vite](https://vite.dev) 8 — dev server and bundler
+- [TypeScript](https://www.typescriptlang.org) 6 — static typing, checked by
+  `tsc` on every build
+- [sass-embedded](https://github.com/sass/dart-sass) — compiles the Breeze
+  palette into the Bulma stylesheet
+- [pnpm](https://pnpm.io) — package manager
+
+Backend:
 
 - [Tauri 2](https://tauri.app) — desktop shell; plugins: dialog (file
   dialogs) and shell (sidecar processes)
