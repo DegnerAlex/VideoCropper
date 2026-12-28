@@ -1,6 +1,7 @@
 # Video Cropper — build and release automation
 
-APP_NAME      := Video\ Cropper
+# Only used inside quoted shell strings, so no escaping needed.
+APP_NAME      := Video Cropper
 APP_ID        := me.ergofox.videocropper
 
 # Version from the Tauri config.
