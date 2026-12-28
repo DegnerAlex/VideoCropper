@@ -131,7 +131,7 @@ no installation beyond the package itself is needed.
 
 ## Libraries
 
-Frontend:
+### Frontend
 
 - [Preact](https://preactjs.com) + `preact/compat` — class-based UI
   components (React-compatible API, ~4 kB runtime)
@@ -147,7 +147,7 @@ Frontend:
   sprite, crop overlay (dimming, rule-of-thirds grid, handles, size badge);
   the renderer lives in `src/components/PreviewRenderer/`
 
-Dev:
+### Dev
 
 - [Vite](https://vite.dev) 8 — dev server and bundler
 - [TypeScript](https://www.typescriptlang.org) 6 — static typing, checked by
@@ -156,7 +156,7 @@ Dev:
   palette into the Bulma stylesheet
 - [pnpm](https://pnpm.io) — package manager
 
-Backend:
+### Backend
 
 - [Tauri 2](https://tauri.app) — desktop shell; plugins: dialog (file
   dialogs) and shell (sidecar processes)
