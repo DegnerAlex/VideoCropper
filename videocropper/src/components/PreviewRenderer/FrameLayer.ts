@@ -67,6 +67,9 @@ export class FrameLayer {
     }
 }
 
+/** Names of the crop resize handles. */
+export type CropHandle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
 /** Shared geometry helper: rect in normalized frame coordinates to pixels. */
 export function cropToPixels(
     videoRect: PixelRect,
@@ -78,4 +81,20 @@ export function cropToPixels(
         w: crop.width * videoRect.w,
         h: crop.height * videoRect.h,
     };
+}
+
+/** The 8 resize handle points of a pixel rect, in CSS pixel coordinates. */
+export function handlePoints(
+    rect: PixelRect,
+): Array<{ handle: CropHandle; x: number; y: number }> {
+    return [
+        { handle: "nw", x: rect.x, y: rect.y },
+        { handle: "n", x: rect.x + rect.w / 2, y: rect.y },
+        { handle: "ne", x: rect.x + rect.w, y: rect.y },
+        { handle: "e", x: rect.x + rect.w, y: rect.y + rect.h / 2 },
+        { handle: "se", x: rect.x + rect.w, y: rect.y + rect.h },
+        { handle: "s", x: rect.x + rect.w / 2, y: rect.y + rect.h },
+        { handle: "sw", x: rect.x, y: rect.y + rect.h },
+        { handle: "w", x: rect.x, y: rect.y + rect.h / 2 },
+    ];
 }

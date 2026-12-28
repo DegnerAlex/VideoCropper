@@ -19,8 +19,11 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { Box, Button, Heading, Notification, Section } from "react-bulma-components";
 import { FiFolder, FiX } from "react-icons/fi";
-import { Timeline } from "./components/Timeline";
-import type { TimeRange } from "./components/Timeline";
+import { TimelineTrack } from "./components/Timeline/TimelineTrack";
+import { StatusRow } from "./components/Timeline/StatusRow";
+import { SessionToggles } from "./components/Timeline/SessionToggles";
+import { MIN_RANGE } from "./components/Timeline/TimeRange";
+import type { TimeRange } from "./components/Timeline/TimeRange";
 import { FileDropZone } from "./components/FileDropZone";
 import type { FileDropPayload } from "./components/FileDropZone";
 import { VideoPreview } from "./components/VideoPreview";
@@ -46,9 +49,6 @@ const VIDEO_EXTENSIONS = [
     "flv",
     "3gp",
 ];
-
-/** Smallest allowed selection, in seconds (mirrors the timeline). */
-const MIN_RANGE = 0.05;
 
 /** Fallback frame step when ffprobe could not report the frame rate. */
 const FALLBACK_FPS = 25;
@@ -268,8 +268,8 @@ class App extends Component<Record<string, never>, AppState> {
         const { crop, range, duration } = this.state;
         return (
             crop !== null ||
-            range.start > 0.05 ||
-            (duration > 0 && range.end < duration - 0.05)
+            range.start > MIN_RANGE ||
+            (duration > 0 && range.end < duration - MIN_RANGE)
         );
     }
 
@@ -418,17 +418,31 @@ class App extends Component<Record<string, never>, AppState> {
         }
     };
 
+    /** Moves one edge of the selection, keeping the minimum range. */
+    private moveRange(handle: "start" | "end", value: number): void {
+        this.setState((state) =>
+            handle === "start"
+                ? {
+                      range: {
+                          start: clamp(value, 0, Math.max(0, state.range.end - MIN_RANGE)),
+                          end: state.range.end,
+                      },
+                  }
+                : {
+                      range: {
+                          start: state.range.start,
+                          end: clamp(
+                              value,
+                              Math.min(state.duration, state.range.start + MIN_RANGE),
+                              state.duration,
+                          ),
+                      },
+                  },
+        );
+    }
+
     private setStartHere = (): void => {
-        this.setState((state) => ({
-            range: {
-                start: clamp(
-                    state.currentTime,
-                    0,
-                    Math.max(0, state.range.end - MIN_RANGE),
-                ),
-                end: state.range.end,
-            },
-        }));
+        this.moveRange("start", this.state.currentTime);
     };
 
     /** Suggested export file name: the source name with the applied
@@ -461,7 +475,7 @@ class App extends Component<Record<string, never>, AppState> {
             );
             const x = Math.round(crop.x * frameSize.width);
             const y = Math.round(crop.y * frameSize.height);
-            parts.push(`c${width}x${height}_${x}.${y}`);
+            parts.push(`c${width}x${height}_${x}_${y}`);
         }
 
         return `${base}${parts.length > 0 ? `_${parts.join("_")}` : "_export"}${extension}`;
@@ -516,13 +530,21 @@ class App extends Component<Record<string, never>, AppState> {
 
     /** Applies the selections to the current video and saves the result. */
     private handleExport = async (): Promise<void> => {
-        const { video, range, crop, frameSize, exporting } = this.state;
+        const { video, range, crop, frameSize, exporting, duration } = this.state;
         if (!video || exporting) return;
 
         if (!isTauri()) {
             this.notify(
                 "warning",
                 "Exporting works in the Video Cutter app — run it via `cargo tauri dev`.",
+            );
+            return;
+        }
+
+        if (crop && (frameSize.width < 2 || frameSize.height < 2)) {
+            this.notify(
+                "danger",
+                "Cannot crop: the frame size of this video is unknown.",
             );
             return;
         }
@@ -545,6 +567,7 @@ class App extends Component<Record<string, never>, AppState> {
                     crop,
                     start: range.start,
                     end: range.end,
+                    durationMs: duration * 1000,
                     frameWidth: frameSize.width,
                     frameHeight: frameSize.height,
                 },
@@ -559,16 +582,7 @@ class App extends Component<Record<string, never>, AppState> {
     };
 
     private setEndHere = (): void => {
-        this.setState((state) => ({
-            range: {
-                start: state.range.start,
-                end: clamp(
-                    state.currentTime,
-                    Math.min(state.duration, state.range.start + MIN_RANGE),
-                    state.duration,
-                ),
-            },
-        }));
+        this.moveRange("end", this.state.currentTime);
     };
 
     /** Persist the session (opened video, range, playhead, crop) to localStorage. */
@@ -762,30 +776,12 @@ class App extends Component<Record<string, never>, AppState> {
                 // A selected timeline handle follows the arrows instead of
                 // the playhead.
                 if (this.state.activeHandle) {
+                    const handle = this.state.activeHandle;
                     const delta = direction * step;
-                    this.setState((state) =>
-                        state.activeHandle === "start"
-                            ? {
-                                  range: {
-                                      start: clamp(
-                                          state.range.start + delta,
-                                          0,
-                                          Math.max(0, state.range.end - MIN_RANGE),
-                                      ),
-                                      end: state.range.end,
-                                  },
-                              }
-                            : {
-                                  range: {
-                                      start: state.range.start,
-                                      end: clamp(
-                                          state.range.end + delta,
-                                          Math.min(state.duration, state.range.start + MIN_RANGE),
-                                          state.duration,
-                                      ),
-                                  },
-                              },
-                    );
+                    const value = handle === "start"
+                        ? this.state.range.start + delta
+                        : this.state.range.end + delta;
+                    this.moveRange(handle, value);
                     return;
                 }
 
@@ -913,8 +909,7 @@ class App extends Component<Record<string, never>, AppState> {
                                 onExport={() => void this.handleExport()}
                                 onSeek={this.seek}
                                 onRangeChange={(range) => this.setState({ range })}
-                            />
-                        </Box>
+                            />                        </Box>
                     </main>
                 )}
 

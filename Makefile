@@ -57,7 +57,7 @@ endef
 # pacman. One cargo invocation builds all of them without recompiling the app.
 linux:
 	$(call build-bundles,appimage deb rpm pacman)
-	@find $(BUNDLE_DIR) -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' \) -exec ls -lh {} \;
+	@$(ARTIFACTS) | tr '\0' '\n' | xargs -d '\n' ls -lh
 
 appimage:
 	$(call build-bundles,appimage)
@@ -73,27 +73,29 @@ rpm:
 
 pacman:
 	$(call build-bundles,pacman)
-	@find $(BUNDLE_DIR)/pacman -name '*.pkg.tar.zst' -exec ls -lh {} \;
+	@find $(BUNDLE_DIR)/pacman -name '*.tar.gz' -exec ls -lh {} \;
 
-# All bundle artifacts produced by the last build (recipe-time shell call,
-# since the file names of some bundle types are not known in advance).
-ARTIFACTS := find $(BUNDLE_DIR) -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' \) 2>/dev/null
+# All bundle artifacts produced by the last build, NUL-separated (recipe-time
+# shell call, since the file names of some bundle types are not known in
+# advance). Product names contain spaces, so every consumer must handle NULs
+# (xargs -0). maxdepth 2 covers bundle/<type>/<artifact> only, which skips
+# linuxdeploy helpers (appimage/tools) and the deb internal control/data
+# archives.
+ARTIFACTS := find $(BUNDLE_DIR) -maxdepth 2 -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.tar.gz' \) -print0 2>/dev/null
 
 # Create a GitHub release. GH_TOKEN must be authenticated; the tag must exist
 # in the repository (push it first: git tag $(TAG) && git push origin $(TAG)).
-# Every built package (AppImage, deb, rpm) is attached to the release.
+# Every built package (AppImage, deb, rpm, pacman) is attached to the release.
 release:
-	@ARTIFACTS=$$($(ARTIFACTS)); \
-	echo ">> attaching: $$ARTIFACTS"; \
-	$(GH) release create "$(TAG)" $$ARTIFACTS \
+	@echo ">> attaching:"; $(ARTIFACTS) | tr '\0' '\n'; \
+	$(ARTIFACTS) | xargs -0 $(GH) release create "$(TAG)" \
 	    --title "$(APP_NAME) $(TAG)" \
 	    --generate-notes
 
 # Upload (or replace) all built packages on an existing release.
 upload:
-	@ARTIFACTS=$$($(ARTIFACTS)); \
-	echo ">> uploading: $$ARTIFACTS"; \
-	$(GH) release upload "$(TAG)" $$ARTIFACTS --clobber
+	@echo ">> uploading:"; $(ARTIFACTS) | tr '\0' '\n'; \
+	$(ARTIFACTS) | xargs -0 $(GH) release upload "$(TAG)" --clobber
 
 # Full wipe: build artifacts, temp files and every docker resource of this
 # project (containers, networks, images, volumes — including the

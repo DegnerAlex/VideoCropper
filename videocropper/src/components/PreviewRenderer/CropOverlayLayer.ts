@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { Container, Graphics } from "pixi.js";
-import type { PixelRect } from "./FrameLayer";
+import { handlePoints, type PixelRect } from "./FrameLayer";
 
 /** Crop overlay state. */
 export interface PreviewOverlay {
@@ -33,20 +33,6 @@ const OVERLAY = {
     handleFill: 0xffffff,
     handleStroke: { color: 0x000000, alpha: 0.4, width: 1 },
 };
-
-/** Handles of the crop rectangle, in CSS pixel coordinates. */
-function handlePoints(rect: PixelRect): Array<{ x: number; y: number }> {
-    return [
-        { x: rect.x, y: rect.y },
-        { x: rect.x + rect.w / 2, y: rect.y },
-        { x: rect.x + rect.w, y: rect.y },
-        { x: rect.x + rect.w, y: rect.y + rect.h / 2 },
-        { x: rect.x + rect.w, y: rect.y + rect.h },
-        { x: rect.x + rect.w / 2, y: rect.y + rect.h },
-        { x: rect.x, y: rect.y + rect.h },
-        { x: rect.x, y: rect.y + rect.h / 2 },
-    ];
-}
 
 /**
  * The selection overlay: dims the frame outside the crop rectangle and draws

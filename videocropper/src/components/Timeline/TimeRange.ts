@@ -17,3 +17,6 @@ export interface TimeRange {
     start: number;
     end: number;
 }
+
+/** Smallest allowed selection, in seconds (shared by the timeline and App). */
+export const MIN_RANGE = 0.05;

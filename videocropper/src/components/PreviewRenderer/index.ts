@@ -148,13 +148,11 @@ export class PreviewRenderer {
         // Size badge at the top-left corner of the selection.
         if (overlayState.crop && overlayState.cropPixels) {
             const text = `${overlayState.cropPixels.width} × ${overlayState.cropPixels.height}`;
-            const width = this.badgePill?.measure(text) ?? 0;
             this.badgePill?.draw(
                 text,
                 overlayState.crop.x + 6,
                 overlayState.crop.y + 6,
             );
-            void width;
         } else {
             this.badgePill?.hide();
         }

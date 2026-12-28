@@ -15,7 +15,7 @@
 import { Component, createRef } from "preact/compat";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "preact/compat";
 import { clamp, formatTick, formatTime } from "../format";
-import type { TimeRange } from "./TimeRange";
+import { MIN_RANGE, type TimeRange } from "./TimeRange";
 
 type PointerLike = { clientX: number };
 
@@ -38,9 +38,6 @@ type DragState =
           startTime: number;
           moved: boolean;
       };
-
-/** Smallest allowed selection, in seconds. */
-const MIN_RANGE = 0.05;
 
 /** Pointer travel (px) that turns a click inside the selection into a drag. */
 const DRAG_THRESHOLD = 3;
@@ -78,15 +75,18 @@ export class TimelineTrack extends Component<TimelineTrackProps, TimelineTrackSt
     private trackRef = createRef<HTMLDivElement>();
     private waveformRef = createRef<HTMLCanvasElement>();
     private drag: DragState | null = null;
+    private resizeObserver: ResizeObserver | undefined;
+    /** Normalization reference cached until the waveform array changes. */
+    private waveformCache: { source: number[]; reference: number } | null = null;
 
     state: TimelineTrackState = {
         dragHandle: null,
         playheadDragging: false,
     };
 
-    private get percent(): (time: number) => number {
+    private percentAt(time: number): number {
         const { duration } = this.props;
-        return (time: number) => (duration > 0 ? clamp((time / duration) * 100, 0, 100) : 0);
+        return duration > 0 ? clamp((time / duration) * 100, 0, 100) : 0;
     }
 
     private get activeTooltips(): Tooltip[] {
@@ -94,26 +94,26 @@ export class TimelineTrack extends Component<TimelineTrackProps, TimelineTrackSt
         const { dragHandle, playheadDragging } = this.state;
 
         if (dragHandle === "start") {
-            return [{ time: range.start, left: clamp(this.percent(range.start), 3, 97) }];
+            return [{ time: range.start, left: clamp(this.percentAt(range.start), 3, 97) }];
         }
         if (dragHandle === "end") {
-            return [{ time: range.end, left: clamp(this.percent(range.end), 3, 97) }];
+            return [{ time: range.end, left: clamp(this.percentAt(range.end), 3, 97) }];
         }
         if (dragHandle === "region") {
             // Both edges of the moving selection show their time.
             return [
-                { time: range.start, left: clamp(this.percent(range.start), 3, 97) },
-                { time: range.end, left: clamp(this.percent(range.end), 3, 97) },
+                { time: range.start, left: clamp(this.percentAt(range.start), 3, 97) },
+                { time: range.end, left: clamp(this.percentAt(range.end), 3, 97) },
             ];
         }
         if (playheadDragging) {
-            return [{ time: currentTime, left: clamp(this.percent(currentTime), 3, 97) }];
+            return [{ time: currentTime, left: clamp(this.percentAt(currentTime), 3, 97) }];
         }
         if (activeHandle === "start") {
-            return [{ time: range.start, left: clamp(this.percent(range.start), 3, 97) }];
+            return [{ time: range.start, left: clamp(this.percentAt(range.start), 3, 97) }];
         }
         if (activeHandle === "end") {
-            return [{ time: range.end, left: clamp(this.percent(range.end), 3, 97) }];
+            return [{ time: range.end, left: clamp(this.percentAt(range.end), 3, 97) }];
         }
         return [];
     }
@@ -164,7 +164,7 @@ export class TimelineTrack extends Component<TimelineTrackProps, TimelineTrackSt
         if (handle === "playhead") {
             // Preserve the grab point: the head stays attached to the pointer
             // exactly where it was grabbed.
-            const headCenterX = rect.left + (rect.width * this.percent(this.props.currentTime)) / 100;
+            const headCenterX = rect.left + (rect.width * this.percentAt(this.props.currentTime)) / 100;
             this.drag = { kind: "playhead", rect, offsetPx: event.clientX - headCenterX };
             this.setState({ dragHandle: null, playheadDragging: true });
             this.props.onActiveHandleChange(null);
@@ -267,18 +267,12 @@ export class TimelineTrack extends Component<TimelineTrackProps, TimelineTrackSt
     };
 
     private handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-        const { duration, currentTime, range } = this.props;
+        const { duration, range } = this.props;
         if (duration <= 0) return;
 
-        const stepSize = event.shiftKey ? 5 : 1;
-
-        if (event.key === "ArrowLeft") {
-            event.preventDefault();
-            this.props.onSeek(clamp(currentTime - stepSize, 0, duration));
-        } else if (event.key === "ArrowRight") {
-            event.preventDefault();
-            this.props.onSeek(clamp(currentTime + stepSize, 0, duration));
-        } else if (event.key === "Home") {
+        // Arrows are handled globally in App (frame/second stepping); the
+        // focused track only offers jumps to the selection edges.
+        if (event.key === "Home") {
             event.preventDefault();
             this.props.onSeek(range.start);
         } else if (event.key === "End") {
@@ -289,21 +283,24 @@ export class TimelineTrack extends Component<TimelineTrackProps, TimelineTrackSt
 
     /** Paints the audio peak envelope behind the selection region. */
     componentDidMount(): void {
-        window.addEventListener("resize", this.drawWaveform);
+        // The track appears and resizes with the window/layout: observe the
+        // element instead of relying on `window.resize` alone (the very first
+        // layout may report a zero width).
+        this.resizeObserver = new ResizeObserver(() => this.drawWaveform());
+        if (this.trackRef.current) {
+            this.resizeObserver.observe(this.trackRef.current);
+        }
         this.drawWaveform();
     }
 
     componentDidUpdate(previous: TimelineTrackProps): void {
-        if (
-            previous.waveform !== this.props.waveform ||
-            previous.duration !== this.props.duration
-        ) {
+        if (previous.waveform !== this.props.waveform) {
             this.drawWaveform();
         }
     }
 
     componentWillUnmount(): void {
-        window.removeEventListener("resize", this.drawWaveform);
+        this.resizeObserver?.disconnect();
     }
 
     private drawWaveform = (): void => {
@@ -337,9 +334,15 @@ export class TimelineTrack extends Component<TimelineTrackProps, TimelineTrackSt
         // Normalize against a high percentile (one stray spike must not
         // flatten the envelope) and apply a square-root scale so quiet
         // passages stay readable — linear scaling hides them entirely.
-        const sorted = [...waveform].sort((a, b) => a - b);
-        const reference =
-            sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.98))] || 0;
+        let reference: number;
+        if (this.waveformCache?.source === waveform) {
+            reference = this.waveformCache.reference;
+        } else {
+            const sorted = [...waveform].sort((a, b) => a - b);
+            reference =
+                sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.98))] || 0;
+            this.waveformCache = { source: waveform, reference };
+        }
         if (reference <= 0) return;
         const fullBar = height * 0.24;
 
@@ -374,9 +377,6 @@ export class TimelineTrack extends Component<TimelineTrackProps, TimelineTrackSt
                 aria-valuenow={Math.round(currentTime * 1000) / 1000}
                 aria-valuetext={formatTime(currentTime)}
                 onPointerDown={this.handlePointerDown}
-                onPointerMove={this.handlePointerMove}
-                onPointerUp={this.finishDrag}
-                onPointerCancel={this.finishDrag}
                 onKeyDown={this.handleKeyDown}
             >
                 <canvas className="timeline-waveform" ref={this.waveformRef} />
@@ -389,7 +389,7 @@ export class TimelineTrack extends Component<TimelineTrackProps, TimelineTrackSt
                                 (index === 0 ? " is-first" : "") +
                                 (index === ticks.length - 1 ? " is-last" : "")
                             }
-                            style={{ left: `${this.percent(time)}%` }}
+                            style={{ left: `${this.percentAt(time)}%` }}
                         >
                             {formatTick(time, step)}
                         </span>
@@ -400,20 +400,20 @@ export class TimelineTrack extends Component<TimelineTrackProps, TimelineTrackSt
                     className="timeline-dim"
                     style={{
                         left: -23,
-                        width: `calc(23px + ${this.percent(range.start)}%)`,
+                        width: `calc(23px + ${this.percentAt(range.start)}%)`,
                     }}
                 />
                 <div
                     className="timeline-dim"
-                    style={{ left: `${this.percent(range.end)}%`, right: -23 }}
+                    style={{ left: `${this.percentAt(range.end)}%`, right: -23 }}
                 />
 
                 <div
                     className="timeline-region"
                     data-region
                     style={{
-                        left: `${this.percent(range.start)}%`,
-                        width: `${this.percent(Math.max(0, range.end - range.start))}%`,
+                        left: `${this.percentAt(range.start)}%`,
+                        width: `${this.percentAt(Math.max(0, range.end - range.start))}%`,
                     }}
                 >
                     <span
@@ -437,7 +437,7 @@ export class TimelineTrack extends Component<TimelineTrackProps, TimelineTrackSt
                         "timeline-playhead" +
                         (this.state.playheadDragging ? " is-dragging" : "")
                     }
-                    style={{ left: `${this.percent(currentTime)}%` }}
+                    style={{ left: `${this.percentAt(currentTime)}%` }}
                 />
 
                 <div
@@ -445,7 +445,7 @@ export class TimelineTrack extends Component<TimelineTrackProps, TimelineTrackSt
                         "timeline-playhead-handle" +
                         (this.state.playheadDragging ? " is-dragging" : "")
                     }
-                    style={{ left: `${this.percent(currentTime)}%` }}
+                    style={{ left: `${this.percentAt(currentTime)}%` }}
                     data-handle="playhead"
                 />
 

@@ -126,8 +126,9 @@ run `make help` for individual bundle targets.
 Grab the latest release from the
 [releases page](https://github.com/DegnerAlex/VideoCropper/releases/latest):
 a portable **AppImage** or packages for Debian/Ubuntu (`.deb`),
-Fedora/openSUSE (`.rpm`) and Arch (`.pkg.tar.zst`) — all bundle FFmpeg, so
-no installation beyond the package itself is needed.
+Fedora/openSUSE (`.rpm`) and Arch (`.tar.gz` referenced by the bundled
+PKGBUILD) — all bundle FFmpeg, so no installation beyond the package itself
+is needed.
 
 ## Libraries
 

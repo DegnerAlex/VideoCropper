@@ -15,6 +15,7 @@
 import { Component, createRef } from "preact/compat";
 import { Loader } from "react-bulma-components";
 import { PreviewRenderer, type PixelRect } from "./PreviewRenderer";
+import { handlePoints, type CropHandle } from "./PreviewRenderer/FrameLayer";
 import { clamp } from "./format";
 
 /** Crop rectangle in normalized coordinates (0..1) relative to the frame. */
@@ -31,13 +32,12 @@ export interface FrameSize {
     height: number;
 }
 
-type Handle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 type Point = { x: number; y: number };
 
 type DragState =
     | { kind: "draw"; anchor: Point; previous: CropRect | null; moved: boolean }
     | { kind: "move"; origin: CropRect; offset: Point; start: Point }
-    | { kind: "resize"; origin: CropRect; handle: Handle; start: Point };
+    | { kind: "resize"; origin: CropRect; handle: CropHandle; start: Point };
 
 /** Smallest crop side, relative to the frame. */
 const MIN_SIZE = 0.02;
@@ -48,7 +48,7 @@ const DRAG_THRESHOLD = 3;
 /** Hit radius around a crop handle, in CSS pixels. */
 const HANDLE_HIT_RADIUS = 8;
 
-const HANDLE_CURSOR: Record<Handle, string> = {
+const HANDLE_CURSOR: Record<CropHandle, string> = {
     nw: "nwse-resize",
     se: "nwse-resize",
     ne: "nesw-resize",
@@ -89,7 +89,7 @@ function roundRectValues(rect: CropRect): CropRect {
     };
 }
 
-function resizeRect(origin: CropRect, handle: Handle, point: Point): CropRect {
+function resizeRect(origin: CropRect, handle: CropHandle, point: Point): CropRect {
     let left = origin.x;
     let top = origin.y;
     let right = origin.x + origin.width;
@@ -111,19 +111,6 @@ function resizeRect(origin: CropRect, handle: Handle, point: Point): CropRect {
     return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-function handlePoints(rect: PixelRect): Array<{ handle: Handle; x: number; y: number }> {
-    return [
-        { handle: "nw", x: rect.x, y: rect.y },
-        { handle: "n", x: rect.x + rect.w / 2, y: rect.y },
-        { handle: "ne", x: rect.x + rect.w, y: rect.y },
-        { handle: "e", x: rect.x + rect.w, y: rect.y + rect.h / 2 },
-        { handle: "se", x: rect.x + rect.w, y: rect.y + rect.h },
-        { handle: "s", x: rect.x + rect.w / 2, y: rect.y + rect.h },
-        { handle: "sw", x: rect.x, y: rect.y + rect.h },
-        { handle: "w", x: rect.x, y: rect.y + rect.h / 2 },
-    ];
-}
-
 export class VideoPreview extends Component<VideoPreviewProps, VideoPreviewState> {
     private stageRef = createRef<HTMLDivElement>();
     private pixiHostRef = createRef<HTMLDivElement>();
@@ -132,6 +119,8 @@ export class VideoPreview extends Component<VideoPreviewProps, VideoPreviewState
     private latestCrop: CropRect | null = null;
     private lastClick: { time: number; x: number; y: number } | null = null;
     private resizeObserver: ResizeObserver | undefined;
+    /** Guards against out-of-order frame loads overwriting a newer frame. */
+    private loadToken = 0;
 
     /** Owns the pixi scene and all painting (see PreviewRenderer.ts). */
     private preview: PreviewRenderer | null = null;
@@ -148,9 +137,13 @@ export class VideoPreview extends Component<VideoPreviewProps, VideoPreviewState
         const measure = () => {
             const stage = this.stageRef.current;
             if (!stage) return;
-            this.setState({
-                stageSize: { width: stage.clientWidth, height: stage.clientHeight },
-            });
+            const width = stage.clientWidth;
+            const height = stage.clientHeight;
+            this.setState((state) =>
+                state.stageSize.width === width && state.stageSize.height === height
+                    ? state
+                    : { stageSize: { width, height } },
+            );
         };
 
         measure();
@@ -178,14 +171,26 @@ export class VideoPreview extends Component<VideoPreviewProps, VideoPreviewState
         this.draw();
     }
 
-    componentDidUpdate(previous: VideoPreviewProps): void {
+    componentDidUpdate(
+        previous: VideoPreviewProps,
+        previousState: VideoPreviewState,
+    ): void {
         this.latestCrop = this.props.crop;
 
         if (previous.frameUrl !== this.props.frameUrl) {
             this.loadImage();
         }
 
-        this.draw();
+        // The renderer draws in immediate mode: only redraw when an input of
+        // `draw` actually changed.
+        if (
+            previous.frameSize !== this.props.frameSize ||
+            previous.crop !== this.props.crop ||
+            previousState.image !== this.state.image ||
+            previousState.stageSize !== this.state.stageSize
+        ) {
+            this.draw();
+        }
     }
 
     componentWillUnmount(): void {
@@ -253,12 +258,16 @@ export class VideoPreview extends Component<VideoPreviewProps, VideoPreviewState
             return;
         }
 
+        const token = ++this.loadToken;
         const image = new Image();
         // WebGL (pixi) can only upload CORS-clean images; without this the
         // asset-protocol frame would taint the texture (SecurityError) and the
         // preview would stay black.
         image.crossOrigin = "anonymous";
         image.onload = () => {
+            // A newer frame may have started loading meanwhile: drop the
+            // stale one instead of flashing it onto the canvas.
+            if (token !== this.loadToken) return;
             this.setState({ image });
             this.props.onFrameLoad({
                 width: image.naturalWidth,
@@ -331,7 +340,7 @@ export class VideoPreview extends Component<VideoPreviewProps, VideoPreviewState
         );
     }
 
-    private hitTestHandle(point: Point): Handle | null {
+    private hitTestHandle(point: Point): CropHandle | null {
         const { crop } = this.props;
         const videoRect = this.videoRect;
         if (!crop || crop.width <= 0 || crop.height <= 0 || !videoRect) {
@@ -374,7 +383,7 @@ export class VideoPreview extends Component<VideoPreviewProps, VideoPreviewState
     /** Aspect-locked resize with the opposite corner kept in place. */
     private resizeAspectAnchored(
         origin: CropRect,
-        handle: Handle,
+        handle: CropHandle,
         point: Point,
         aspect: number,
     ): CropRect {
@@ -430,7 +439,7 @@ export class VideoPreview extends Component<VideoPreviewProps, VideoPreviewState
      * dragged. */
     private resizeProportional(
         origin: CropRect,
-        _handle: Handle,
+        _handle: CropHandle,
         point: Point,
     ): CropRect {
         const videoRect = this.videoRect;
