@@ -10,51 +10,90 @@ TAG           := v$(VERSION)
 # AppImage artifact produced by the bundler.
 APPIMAGE      := videocropper/src-tauri/target/release/bundle/appimage/$(APP_NAME)_$(VERSION)_amd64.AppImage
 
+# Directory where the Tauri bundler writes all bundle types.
+BUNDLE_DIR    := videocropper/src-tauri/target/release/bundle
+
 GH            ?= gh
 
 # Shorthand: every build command runs inside the single dev container.
 RUN := docker compose run --rm --no-deps -T videocropper
 
-.PHONY: all appimage release upload clean clean-docker help
+.PHONY: all linux appimage deb rpm pacman release upload clean clean-docker help
 
 help:
 	@echo "Targets:"
-	@echo "  all        - full release pipeline: build all packages + GitHub release + upload"
-	@echo "  appimage   - build the Linux AppImage (frontend + sidecars + tauri build)"
+	@echo "  all        - full release pipeline: build all Linux packages + GitHub release + upload"
+	@echo "  linux      - build every Linux bundle: AppImage + deb + rpm + pacman"
+	@echo "  appimage   - build the Linux AppImage only"
+	@echo "  deb        - build the Debian package (.deb) only"
+	@echo "  rpm        - build the RPM package only"
+	@echo "  pacman     - build the Arch Linux package (pacman) only"
 	@echo "  release    - create a GitHub release for v$(VERSION) with gh"
-	@echo "  upload     - upload the built AppImage to the release with gh"
+	@echo "  upload     - upload all built packages to the release with gh"
 	@echo "  clean      - full wipe: build artifacts + docker resources + prune"
 	@echo "  clean-docker - docker resources only (containers, images, volumes)"
 
-# Full release pipeline: build the AppImage, create the GitHub release for the
-# current version (unless it already exists) and upload the artifact to it.
-# The tag must already exist in the repository:
+# Full release pipeline: build every Linux package, create the GitHub release
+# for the current version (unless it already exists) and upload the artifacts
+# to it. The tag must already exist in the repository:
 #   git tag $(TAG) && git push origin $(TAG)
-all: appimage
+all: linux
 	@$(GH) release view "$(TAG)" >/dev/null 2>&1 || $(MAKE) --no-print-directory release
 	@$(MAKE) --no-print-directory upload
 
-# Build the AppImage inside the dev container (FFmpeg sidecars prepared first,
-# then the frontend build and the Tauri bundle). APPIMAGE_EXTRACT_AND_RUN=1 is
-# already set in the compose service, so FUSE is not required.
+# Build the given Tauri bundle types inside the dev container (FFmpeg
+# sidecars are prepared first, then the frontend build and the Tauri
+# bundle). APPIMAGE_EXTRACT_AND_RUN=1 is already set in the compose
+# service, so FUSE is not required for linuxdeploy.
+define build-bundles
+$(RUN) bash -c "\
+    pnpm install && \
+    pnpm run build && \
+    pnpm run sidecars && \
+    cargo tauri build --bundles $(1)"
+endef
+
+# All Linux packages supported by the Tauri bundler: AppImage, .deb, .rpm,
+# pacman. One cargo invocation builds all of them without recompiling the app.
+linux:
+	$(call build-bundles,appimage deb rpm pacman)
+	@find $(BUNDLE_DIR) -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' \) -exec ls -lh {} \;
+
 appimage:
-	$(RUN) bash -c "\
-	    pnpm install && \
-	    pnpm run build && \
-	    pnpm run sidecars && \
-	    cargo tauri build --bundles appimage"
+	$(call build-bundles,appimage)
 	@ls -lh $(APPIMAGE)
+
+deb:
+	$(call build-bundles,deb)
+	@find $(BUNDLE_DIR)/deb -name '*.deb' -exec ls -lh {} \;
+
+rpm:
+	$(call build-bundles,rpm)
+	@find $(BUNDLE_DIR)/rpm -name '*.rpm' -exec ls -lh {} \;
+
+pacman:
+	$(call build-bundles,pacman)
+	@find $(BUNDLE_DIR)/pacman -name '*.pkg.tar.zst' -exec ls -lh {} \;
+
+# All bundle artifacts produced by the last build (recipe-time shell call,
+# since the file names of some bundle types are not known in advance).
+ARTIFACTS := find $(BUNDLE_DIR) -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' \) 2>/dev/null
 
 # Create a GitHub release. GH_TOKEN must be authenticated; the tag must exist
 # in the repository (push it first: git tag $(TAG) && git push origin $(TAG)).
+# Every built package (AppImage, deb, rpm) is attached to the release.
 release:
-	$(GH) release create "$(TAG)" "$(APPIMAGE)" \
+	@ARTIFACTS=$$($(ARTIFACTS)); \
+	echo ">> attaching: $$ARTIFACTS"; \
+	$(GH) release create "$(TAG)" $$ARTIFACTS \
 	    --title "$(APP_NAME) $(TAG)" \
 	    --generate-notes
 
-# Upload (or replace) the AppImage on an existing release.
-upload: 
-	$(GH) release upload "$(TAG)" "$(APPIMAGE)" --clobber
+# Upload (or replace) all built packages on an existing release.
+upload:
+	@ARTIFACTS=$$($(ARTIFACTS)); \
+	echo ">> uploading: $$ARTIFACTS"; \
+	$(GH) release upload "$(TAG)" $$ARTIFACTS --clobber
 
 # Full wipe: build artifacts, temp files and every docker resource of this
 # project (containers, networks, images, volumes — including the

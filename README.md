@@ -5,7 +5,7 @@ timeline with frame-accurate handles, draw the crop area right on the preview
 and export the result as an H.264 MP4.
 
 
-<img width="800" height="600" alt="image" src="https://github.com/user-attachments/assets/36ee0439-5800-451d-840a-6571c11db0cc" />
+<img width="800" alt="image" src="https://github.com/user-attachments/assets/36ee0439-5800-451d-840a-6571c11db0cc" />
 
 
 ## Features
@@ -114,29 +114,20 @@ fit your workflow:
 
 ## Development
 
-Requirements: Docker (the project ships a dev container) or a system
-installation of Node.js 22+, pnpm, Rust and the Tauri prerequisites.
-
 ```bash
-# Start the dev container: cargo tauri dev launches the vite dev server
-# (beforeDevCommand) and opens the app window
-docker compose up
+docker compose up   # dev container: cargo tauri dev starts vite and the app
 ```
 
-The frontend dev server runs on `http://localhost:1420`. The dev container
-provides FFmpeg/ffprobe for local development.
+Build the release packages with `make linux` (AppImage, deb, rpm, pacman) or
+run `make help` for individual bundle targets.
 
 ## Download
 
-Grab the latest AppImage from the
-[releases page](https://github.com/DegnerAlex/VideoCropper/releases/latest) —
-it requires no additional installation: FFmpeg ships inside the bundle. Make
-the file executable and run it:
-
-```bash
-chmod +x VideoCropper_*_amd64.AppImage
-./VideoCropper_*_amd64.AppImage
-```
+Grab the latest release from the
+[releases page](https://github.com/DegnerAlex/VideoCropper/releases/latest):
+a portable **AppImage** or packages for Debian/Ubuntu (`.deb`),
+Fedora/openSUSE (`.rpm`) and Arch (`.pkg.tar.zst`) — all bundle FFmpeg, so
+no installation beyond the package itself is needed.
 
 ## Libraries
 
