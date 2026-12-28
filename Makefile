@@ -28,9 +28,9 @@ help:
 	@echo "  build-pacman   - build the Arch Linux package (pacman) only"
 	@echo "  release        - create a GitHub release for v$(VERSION) with gh"
 	@echo "  upload         - upload all built packages to the release with gh"
-	@echo "  clean          - full wipe: build artifacts + docker resources + prune"
+	@echo "  clean          - full wipe: build artifacts + this compose project's docker resources"
 	@echo "  clear          - clean + node_modules + sidecar binaries + tauri schemas (repo fully clean)"
-	@echo "  clean-docker   - docker resources only (containers, images, volumes)"
+	@echo "  clean-docker   - this project's docker resources only (containers, images, volumes)"
 
 # Full release pipeline: build every Linux package, create the GitHub release
 # for the current version (unless it already exists) and upload the artifacts
@@ -99,25 +99,20 @@ upload:
 	$(ARTIFACTS) | xargs -0 $(GH) release upload "$(TAG)" --clobber
 
 # Full wipe: build artifacts, temp files and every docker resource of this
-# project (containers, networks, images, volumes — including the
-# cargo-registry build cache), then a docker system prune. Affects the whole
-# docker host, not just this project.
+# compose project (containers, networks, images, volumes — including the
+# cargo-registry build cache). Nothing outside the project is touched.
 clean:
 	rm -rf videocropper/dist
 	rm -rf videocropper/src-tauri/target
 	rm -rf videocropper/.tmp-test
 	rm -rf videocropper/node_modules/.vite
 	find . -name "*.tmp" -delete 2>/dev/null || true
-	@echo ">> removing containers, networks and volumes"
+	@echo ">> removing containers, networks and volumes of the compose project"
 	docker compose down --remove-orphans --volumes 2>/dev/null || true
 	docker rm -f $$(docker ps -aq --filter "name=videocropper") 2>/dev/null || true
 	docker volume rm $$(docker volume ls -q --filter "name=videocropper") 2>/dev/null || true
 	@echo ">> removing project images"
 	docker rmi -f $$(docker images -q "videocropper-*") 2>/dev/null || true
-	@echo ">> full docker system prune (all unused images + build cache)"
-	docker system prune -af 2>/dev/null || true
-	@echo ">> disk usage after cleanup:"
-	@docker system df
 
 # Everything `clean` removes, plus every generated file that is not part of
 # the repository: installed pnpm packages, downloaded FFmpeg sidecar binaries
@@ -133,7 +128,7 @@ clear: clean
 	@echo ">> remaining untracked files:"
 	@git status --short --untracked-files=all || true
 
-# Docker resources only (artifacts on disk are kept).
+# Docker resources of this compose project only (artifacts on disk are kept).
 clean-docker:
 	@echo ">> removing containers, networks and volumes"
 	docker compose down --remove-orphans --volumes 2>/dev/null || true
