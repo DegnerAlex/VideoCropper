@@ -12,18 +12,18 @@ APPIMAGE      := videocropper/src-tauri/target/release/bundle/appimage/$(APP_NAM
 
 GH            ?= gh
 
-# Shorthand: every build command runs inside the videocropper container.
+# Shorthand: every build command runs inside the single dev container.
 RUN := docker compose run --rm --no-deps -T videocropper
 
 .PHONY: all appimage release upload clean clean-docker help
 
 help:
 	@echo "Targets:"
-	@echo "  all        - full release pipeline: AppImage + GitHub release + upload"
-	@echo "  appimage   - build the Linux AppImage (sidecars + frontend + tauri build)"
+	@echo "  all        - full release pipeline: build all packages + GitHub release + upload"
+	@echo "  appimage   - build the Linux AppImage (frontend + sidecars + tauri build)"
 	@echo "  release    - create a GitHub release for v$(VERSION) with gh"
 	@echo "  upload     - upload the built AppImage to the release with gh"
-	@echo "  clean        - full wipe: build artifacts + docker resources + prune"
+	@echo "  clean      - full wipe: build artifacts + docker resources + prune"
 	@echo "  clean-docker - docker resources only (containers, images, volumes)"
 
 # Full release pipeline: build the AppImage, create the GitHub release for the

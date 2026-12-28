@@ -13,70 +13,39 @@
 # limitations under the License.
 
 services:
-  frontend:
-    working_dir: /srv/
-    restart: "no"
-    build:
-      context: ./
-      dockerfile: docker/frontend/Dockerfile
-      args:
-        UID: ${UID:-1000}
-        GID: ${GID:-1000}
-        USER: ${USER:-developer}
-    volumes:
-      - /etc/timezone:/etc/timezone:ro
-      - /etc/localtime:/etc/localtime:ro
-      - ./videocropper/:/srv:cached
-    ports:
-      - "1420:1420"
-    command: sh -c "npm run dev"
-    network_mode: host
-
   videocropper:
-    restart: "no"
     build:
       context: ./
       dockerfile: docker/videocropper/Dockerfile
-    environment:
-      - XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR}
-      - WAYLAND_DISPLAY=${WAYLAND_DISPLAY}
-      # WebKitGTK does not receive file drops on native Wayland; run the
-      # webview under XWayland so drag & drop works.
-      - GDK_BACKEND=x11
-      - DISPLAY=${DISPLAY}
-      - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
-      # linuxdeploy (AppImage bundler) is itself an AppImage and cannot mount
-      # squashfs inside the container without FUSE.
-      - APPIMAGE_EXTRACT_AND_RUN=1
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
-    volumes:
-      - /etc/timezone:/etc/timezone:ro
-      - /etc/localtime:/etc/localtime:ro
-      - ${XDG_RUNTIME_DIR:-/run/user/1000}/${WAYLAND_DISPLAY:-wayland-0}:${XDG_RUNTIME_DIR:-/run/user/1000}/${WAYLAND_DISPLAY:-wayland-0}:ro
-      - /tmp/.X11-unix:/tmp/.X11-unix:ro
-      - ./videocropper:/srv:cached
-      - ~/.local/share/:/root/.local/share/
-      # Persistent cargo registry: gen/android references crates by absolute
-      # registry paths, which must survive across `docker compose run` sessions.
-      - cargo-registry:/root/.cargo/registry
-    devices:
-      - /dev/fuse:/dev/fuse
-
     working_dir: /srv
+    # cargo tauri dev launches the vite dev server itself (beforeDevCommand
+    # in tauri.conf.json) — no separate frontend container is needed.
     command: cargo tauri dev
     network_mode: host
     stdin_open: true
     tty: true
-    depends_on:
-      - frontend
+    init: true
+    environment:
+      # WebKitGTK does not receive file drops on native Wayland; run the
+      # webview under XWayland so drag & drop works.
+      GDK_BACKEND: x11
+      DISPLAY: ${DISPLAY}
+      XDG_RUNTIME_DIR: ${XDG_RUNTIME_DIR}
+      WAYLAND_DISPLAY: ${WAYLAND_DISPLAY}
+      # linuxdeploy (AppImage bundler) is itself an AppImage and cannot mount
+      # squashfs inside the container without FUSE.
+      APPIMAGE_EXTRACT_AND_RUN: 1
+    volumes:
+      - ./videocropper:/srv:cached
+      # Persistent cargo registry: gen/android references crates by absolute
+      # registry paths, which must survive across `docker compose run` sessions.
+      - cargo-registry:/root/.cargo/registry
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      - ${XDG_RUNTIME_DIR:-/run/user/1000}/${WAYLAND_DISPLAY:-wayland-0}:${XDG_RUNTIME_DIR:-/run/user/1000}/${WAYLAND_DISPLAY:-wayland-0}:ro
+      - /etc/localtime:/etc/localtime:ro
+    devices:
+      - /dev/fuse:/dev/fuse
 
-# Persisted cargo registry shared by exergame containers
+# Persistent cargo registry shared by build runs
 volumes:
   cargo-registry:

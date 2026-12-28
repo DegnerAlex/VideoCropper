@@ -1,7 +1,8 @@
 # Video Cropper
 
-A desktop video trimming and cropping tool built with Tauri 2, Preact and
-TypeScript. Everything runs locally — no uploads, no external services.
+A desktop tool for trimming and cropping videos: pick an in/out range on the
+timeline with frame-accurate handles, draw the crop area right on the preview
+and export the result as an H.264 MP4.
 
 
 <img width="800" height="600" alt="image" src="https://github.com/user-attachments/assets/36ee0439-5800-451d-840a-6571c11db0cc" />
@@ -92,38 +93,38 @@ TypeScript. Everything runs locally — no uploads, no external services.
 - When opening a new video, the current selections can be carried over
   (toggled by the "Remember selections" switch).
 
+## Similar projects
+
+Other open-source tools you might want to check out if VideoCropper does not
+fit your workflow:
+
+- [LosslessCut](https://github.com/mifi/lossless-cut) — cross-platform
+  trimming and cutting without re-encoding, which makes it fast and
+  lossless; also supports merging, extracting tracks and taking snapshots.
+- [VidCutter](https://github.com/ozmartian/vidcutter) — Qt-based trimmer and
+  joiner with a simple cut/reorder workflow, built on Python and FFmpeg.
+- [Trimm](https://github.com/fera77/Trimm) — desktop video trimmer with a
+  timeline and crop support, powered by FFmpeg.
+- [Avidemux](https://avidemux.sourceforge.net) — a classic lightweight
+  editor for cutting, filtering and encoding tasks with a scriptable
+  interface.
+- [Videomass](https://github.com/jeanslack/Videomass) — a PyQt FFmpeg
+  front-end with a GUI for trimming, converting, cropping and downloading
+  videos.
+
 ## Development
 
 Requirements: Docker (the project ships a dev container) or a system
 installation of Node.js 22+, pnpm, Rust and the Tauri prerequisites.
 
 ```bash
-# Start the dev services (vite dev server + cargo tauri dev)
+# Start the dev container: cargo tauri dev launches the vite dev server
+# (beforeDevCommand) and opens the app window
 docker compose up
 ```
 
 The frontend dev server runs on `http://localhost:1420`. The dev container
 provides FFmpeg/ffprobe for local development.
-
-
-## Production builds
-
-Build the desktop application with Cargo (inside the dev container):
-
-```bash
-make appimage        # build only
-make all             # build + GitHub release + upload (requires gh)
-```
-
-or directly:
-
-```bash
-cargo tauri build --bundles appimage
-```
-
-Artifacts are written to `videocropper/src-tauri/target/release/bundle/`. The
-downloaded sidecar binaries are GPL-licensed (they include x264/x265) — review
-<https://ffmpeg.org/legal.html> before distributing.
 
 ## Download
 
@@ -136,8 +137,6 @@ the file executable and run it:
 chmod +x VideoCropper_*_amd64.AppImage
 ./VideoCropper_*_amd64.AppImage
 ```
-
-Or build the app yourself (see *Production builds*).
 
 ## Libraries
 
